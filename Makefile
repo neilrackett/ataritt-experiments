@@ -10,6 +10,8 @@
 #   make cube       dist/CUBEMESH.TOS  classic spinning cube (benchmark)
 #   make jet        dist/JETMESH.TOS   F-22 model from 3DOS, 640x480
 #   make mandel     dist/MANDEL.TOS    endless shining Mandelbrot zoom
+#   make smear      dist/CUBESMR.TOS   the cube in TT shifter smear mode,
+#                   dist/CUBESMRL.TOS  in TT med and in TT low
 #   make clean      remove dist/
 #
 # The polygon demos run in TT medium res (640x480, 16 colours); build them
@@ -50,9 +52,9 @@ define build
 	$(FLAGS) -s $(PRGFLAGS) $@
 endef
 
-.PHONY: all lores hires mesh cube jet mandel clean
+.PHONY: all lores hires mesh cube jet mandel smear clean
 
-all: lores hires mesh cube jet mandel
+all: lores hires mesh cube jet mandel smear
 
 lores: $(DIST)/TORUS.TOS
 
@@ -65,6 +67,8 @@ cube: $(DIST)/CUBEMESH.TOS
 jet: $(DIST)/JETMESH.TOS
 
 mandel: $(DIST)/MANDEL.TOS
+
+smear: $(DIST)/CUBESMR.TOS $(DIST)/CUBESMRL.TOS
 
 $(DIST):
 	mkdir -p $@
@@ -85,6 +89,14 @@ $(DIST)/KNOTMESH.TOS: $(SRC)/knotmesh.c $(POLY) | $(DIST)
 ## The traditional spinning cube: minimum geometry, same pipeline.
 $(DIST)/CUBEMESH.TOS: $(SRC)/cubemesh.c $(POLY) | $(DIST)
 	$(call build,-O3 -DTTLOW=$(TTLOW))
+
+## The cube again in the TT shifter's smear mode: a pixel a span instead of
+## a fill, in TT med and in TT low.
+$(DIST)/CUBESMR.TOS: $(SRC)/cubemesh.c $(POLY) | $(DIST)
+	$(call build,-O3 -DSMEAR=1 -DTTLOW=0)
+
+$(DIST)/CUBESMRL.TOS: $(SRC)/cubemesh.c $(POLY) | $(DIST)
+	$(call build,-O3 -DSMEAR=1 -DTTLOW=1)
 
 ## The low-poly F-22 from 3DOS (model data in f22.h): the mesh pipeline
 ## with four materials and a 200-triangle painter's sort.

@@ -10,6 +10,8 @@
  * Include after defining SCREEN_W, SCREEN_H, SCANLINE_BYTES and PLANES:
  * 8 for TT low res (256 colours), 4 for TT medium (16). Integer only.
  *
+ * Define POLY_NO_FILL for the edge tracer alone (spans, unfilled).
+ *
  * No clipping: each demo's focal length keeps its model's bounding sphere,
  * and so every vertex, on screen.
  */
@@ -67,6 +69,7 @@ static void trace_edge(int xa, int ya, int xb, int yb)
     }
 }
 
+#ifndef POLY_NO_FILL
 /* Fill a convex polygon of n screen vertices in colour c: DDA the edges into
  * span_min/max, then fill the spans a plane pair (one long) at a time, with
  * the colour's plane patterns worked out once per polygon */
@@ -119,5 +122,6 @@ static void fill_poly(unsigned char *scr, const short *xs, const short *ys, int 
             g1[k] = (g1[k] & ~m1) | (pat[k] & m1);
     }
 }
+#endif /* POLY_NO_FILL */
 
 #endif /* POLY_H */
