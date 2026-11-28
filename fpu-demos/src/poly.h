@@ -10,7 +10,8 @@
  * Include after defining SCREEN_W, SCREEN_H, SCANLINE_BYTES and PLANES:
  * 8 for TT low res (256 colours), 4 for TT medium (16). Integer only.
  *
- * Define POLY_NO_FILL for the edge tracer alone (spans, unfilled).
+ * Define POLY_NO_FILL for the edge tracer alone (spans, unfilled), as
+ * smear.h does.
  *
  * No clipping: each demo's focal length keeps its model's bounding sphere,
  * and so every vertex, on screen.
@@ -21,7 +22,10 @@
 
 #define POLY_LONGS (PLANES / 2)   /* longs per 16-pixel group: plane pairs */
 
-static short span_min[SCREEN_H], span_max[SCREEN_H];
+/* Each line's span, x of its first and last pixel: side by side, so that
+ * smear.h reads both with one long */
+typedef struct { short min, max; } PolySpan;
+static PolySpan span[SCREEN_H];
 
 /* edge masks for both words of a plane pair, indexed by x&15 */
 static const unsigned long edge_lmask[16] = {
@@ -37,6 +41,17 @@ static const unsigned long edge_rmask[16] = {
     0xFFF8FFF8UL, 0xFFFCFFFCUL, 0xFFFEFFFEUL, 0xFFFFFFFFUL,
 };
 
+/* Colour c's plane patterns for a long of the screen: plane 2k in the high
+ * word, plane 2k+1 in the low */
+static void poly_pat(unsigned long *pat, int c)
+{
+    int k;
+
+    for (k = 0; k < POLY_LONGS; k++)
+        pat[k] = ((c >> (2 * k) & 1) ? 0xFFFF0000UL : 0UL)
+               | ((c >> (2 * k + 1) & 1) ? 0x0000FFFFUL : 0UL);
+}
+
 /* Per-scanline DDA over the edge: one 16.16 x step per line - for span
  * extraction only the x at each scanline matters, so walking every pixel
  * (Bresenham) is wasted work. Endpoints land exactly: the divide is by the
@@ -49,8 +64,8 @@ static void trace_edge(int xa, int ya, int xb, int yb)
     if (ya == yb) {
         if ((unsigned)ya < SCREEN_H) {
             if (xa > xb) { int t = xa; xa = xb; xb = t; }
-            if (xa < span_min[ya]) span_min[ya] = (short)xa;
-            if (xb > span_max[ya]) span_max[ya] = (short)xb;
+            if (xa < span[ya].min) span[ya].min = (short)xa;
+            if (xb > span[ya].max) span[ya].max = (short)xb;
         }
         return;
     }
@@ -63,15 +78,15 @@ static void trace_edge(int xa, int ya, int xb, int yb)
     for (y = ya; y <= yb; y++, x += dx) {
         if ((unsigned)y < SCREEN_H) {
             int xi = (int)(x >> 16);
-            if (xi < span_min[y]) span_min[y] = (short)xi;
-            if (xi > span_max[y]) span_max[y] = (short)xi;
+            if (xi < span[y].min) span[y].min = (short)xi;
+            if (xi > span[y].max) span[y].max = (short)xi;
         }
     }
 }
 
 #ifndef POLY_NO_FILL
 /* Fill a convex polygon of n screen vertices in colour c: DDA the edges into
- * span_min/max, then fill the spans a plane pair (one long) at a time, with
+ * span[], then fill the spans a plane pair (one long) at a time, with
  * the colour's plane patterns worked out once per polygon */
 static void fill_poly(unsigned char *scr, const short *xs, const short *ys, int n, int c)
 {
@@ -85,20 +100,17 @@ static void fill_poly(unsigned char *scr, const short *xs, const short *ys, int 
         if (ys[k] > ymax) ymax = ys[k];
     }
     if (ymax < 0 || ymin > SCREEN_H - 1) return;
-    for (y = ymin; y <= ymax; y++) { span_min[y] = SCREEN_W; span_max[y] = -1; }
+    for (y = ymin; y <= ymax; y++) { span[y].min = SCREEN_W; span[y].max = -1; }
     for (k = 0; k < n; k++) {
         int k1 = k + 1 < n ? k + 1 : 0;
         trace_edge(xs[k], ys[k], xs[k1], ys[k1]);
     }
 
-    /* plane 2k in the high word, plane 2k+1 in the low */
-    for (k = 0; k < POLY_LONGS; k++)
-        pat[k] = ((c >> (2 * k) & 1) ? 0xFFFF0000UL : 0UL)
-               | ((c >> (2 * k + 1) & 1) ? 0x0000FFFFUL : 0UL);
+    poly_pat(pat, c);
 
     base = scr + ymin * SCANLINE_BYTES;
     for (y = ymin; y <= ymax; y++, base += SCANLINE_BYTES) {
-        int x0 = span_min[y], x1 = span_max[y];
+        int x0 = span[y].min, x1 = span[y].max;
         unsigned long m0, m1, *g, *g1;
 
         if (x1 < x0)

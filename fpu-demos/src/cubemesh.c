@@ -18,10 +18,8 @@
  * the intermediates in FP0-FP7 by itself.
  *
  * Built with SMEAR=1 (CUBESMR.TOS, or CUBESMRL.TOS in TT low), it uses the
- * TT shifter's smear mode instead of filling: a pixel of colour 0 shows the
- * colour of the last non-zero pixel to its left, so each face needs just one
- * pixel a line where its span starts, and the cube one more in a non-zero
- * black where it ends. Clearing then means wiping last time's pixels too.
+ * TT shifter's smear mode instead of filling: smear.h draws a pixel where
+ * each span starts and one where the cube ends, and clears only those.
  *
  * White numbers top left: total frame ms, FPU transform ms, paint ms
  * (200 Hz system tick).
@@ -79,8 +77,13 @@
 
 #if SMEAR
 #  define POLY_NO_FILL
+#  include "poly.h"
+#  include "smear.h"
+#  define draw_poly smear_poly
+#else
+#  include "poly.h"
+#  define draw_poly fill_poly
 #endif
-#include "poly.h"
 
 /* ---------- palette: the cyan->white ramp of the other demos ---------- */
 /* Its 14 lit colours as 4-bit levels: TT med shows them as they are, TT low
@@ -92,20 +95,8 @@ static const unsigned char ramp_keys[14][3] = {
 };
 static unsigned short palette[256];
 
-#if SMEAR
-#define TT_SMEAR 0x8000         /* shift mode register bit 15 */
-/* A black that isn't colour 0, to end a smear: free in both palettes */
-#  if !TTLOW
-#    define STOP 1
-#  else
-#    define STOP 254
-#  endif
-/* -DSTOP_RGB=0x300 shows it as dark red: a test build for an emulator
- * without smear mode, whose screenshots can then be smeared offline */
-#  ifndef STOP_RGB
-#    define STOP_RGB 0x000
-#  endif
-#endif
+/* Smear mode's STOP: a black that isn't colour 0, free in both palettes */
+#define STOP (TTLOW ? 254 : 1)
 
 static void build_palette(void)
 {
@@ -118,9 +109,7 @@ static void build_palette(void)
     tt_ramp(palette + SHADE_LO, SHADE_N, ramp_keys, 14);
     palette[255] = 0xFFF;                   /* the ms digits          */
 #endif
-#if SMEAR
-    palette[STOP] = STOP_RGB;
-#endif
+    palette[STOP] = 0x000;
 }
 
 /* ---------- vec3 ---------- */
@@ -250,9 +239,8 @@ static int face_colour(int f)
     return (int)idx;
 }
 
-#if !SMEAR
-/* ---------- one face through poly.h's span filler ---------- */
-static void fill_quad(unsigned char *scr, int f, int c)
+/* ---------- one face through poly.h, or smear.h ---------- */
+static void draw_quad(unsigned char *scr, int f, int c)
 {
     short xs[4], ys[4];
     int k;
@@ -261,138 +249,8 @@ static void fill_quad(unsigned char *scr, int f, int c)
         xs[k] = vsx[fvert[f][k]];
         ys[k] = vsy[fvert[f][k]];
     }
-    fill_poly(scr, xs, ys, 4, c);
+    draw_poly(scr, xs, ys, 4, c);
 }
-#endif
-
-#if SMEAR
-/* ---------- smear mode: one pixel per span ---------- */
-
-/* Every pixel set, so the next frame in this buffer can wipe it: at most
- * three face starts and one stop a line */
-typedef struct { unsigned long *g; unsigned long m; } Mark;
-#define MAX_MARKS (SCREEN_H * 4)
-static Mark s_marks[2][MAX_MARKS];
-static Mark *s_mk;                    /* next free in this frame's list */
-static Mark *s_mk_end[2];
-static short sil_max[SCREEN_H];       /* the cube's right end, or -1    */
-static int s_ylo, s_yhi;
-static unsigned long face_pat[POLY_LONGS], stop_pat[POLY_LONGS];
-
-static void colour_pat(unsigned long *pat, int c)
-{
-    int k;
-    for (k = 0; k < POLY_LONGS; k++)
-        pat[k] = ((c >> (2 * k) & 1) ? 0xFFFF0000UL : 0UL)
-               | ((c >> (2 * k + 1) & 1) ? 0x0000FFFFUL : 0UL);
-}
-
-static void smear_init(void)
-{
-    int y;
-    for (y = 0; y < SCREEN_H; y++)
-        sil_max[y] = -1;
-    s_mk_end[0] = s_marks[0];
-    s_mk_end[1] = s_marks[1];
-    s_ylo = SCREEN_H;
-    s_yhi = -1;
-    colour_pat(stop_pat, STOP);
-}
-
-/* Wipe the pixels set the last time this buffer was drawn */
-static void unmark(int buf)
-{
-    Mark *mk = s_marks[buf], *end = s_mk_end[buf];
-    int k;
-
-    for (; mk < end; mk++)
-        for (k = 0; k < POLY_LONGS; k++)
-            mk->g[k] &= ~mk->m;
-    s_mk = s_marks[buf];
-}
-
-static inline void mark(unsigned long *line, int x, const unsigned long *pat)
-{
-    unsigned long bit = 0x8000UL >> (x & 15);
-    unsigned long m = bit << 16 | bit;
-    unsigned long *g = line + (x >> 4) * POLY_LONGS;
-    int k;
-
-    for (k = 0; k < POLY_LONGS; k++)
-        g[k] = (g[k] & ~m) | (pat[k] & m);
-    s_mk->g = g;
-    s_mk->m = m;
-    s_mk++;
-}
-
-/* A visible face: one pixel in its colour where each of its spans starts.
- * Faces sharing an edge trace it identically, so a span starts on the
- * pixel where the one to its left ends, and drawing order doesn't matter.
- * Spans one pixel wide are left out: one can start where a wider span
- * does (at a vertex, or along a face seen edge on), and would then win the
- * smear for the whole line; left out, it just takes its neighbour's colour */
-static void add_face(unsigned char *scr, int f)
-{
-    short xs[4], ys[4];
-    unsigned long *line;
-    int ymin = SCREEN_H, ymax = -1, k, y;
-
-    for (k = 0; k < 4; k++) {
-        xs[k] = vsx[fvert[f][k]];
-        ys[k] = vsy[fvert[f][k]];
-        if (ys[k] < ymin) ymin = ys[k];
-        if (ys[k] > ymax) ymax = ys[k];
-    }
-    if (ymin < 0) ymin = 0;
-    if (ymax > SCREEN_H - 1) ymax = SCREEN_H - 1;
-    if (ymax < ymin) return;
-    for (y = ymin; y <= ymax; y++) { span_min[y] = SCREEN_W; span_max[y] = -1; }
-    for (k = 0; k < 4; k++) {
-        int k1 = (k + 1) & 3;
-        trace_edge(xs[k], ys[k], xs[k1], ys[k1]);
-    }
-    line = (unsigned long *)(scr + ymin * SCANLINE_BYTES);
-    for (y = ymin; y <= ymax; y++, line += SCANLINE_BYTES / 4) {
-        int x0 = span_min[y], x1 = span_max[y];
-        if (x1 > x0)
-            mark(line, x0, face_pat);
-        if (x1 > sil_max[y])
-            sil_max[y] = (short)x1;
-    }
-    if (ymin < s_ylo) s_ylo = ymin;
-    if (ymax > s_yhi) s_yhi = ymax;
-}
-
-/* After the faces, a STOP pixel just past the cube's right end each line */
-static void stop_marks(unsigned char *scr, int buf)
-{
-    unsigned long *line = (unsigned long *)(scr + s_ylo * SCANLINE_BYTES);
-    int y;
-
-    for (y = s_ylo; y <= s_yhi; y++, line += SCANLINE_BYTES / 4) {
-        int x = sil_max[y] + 1;
-        if (x > 0 && x < SCREEN_W)
-            mark(line, x, stop_pat);
-        sil_max[y] = -1;
-    }
-    s_ylo = SCREEN_H;
-    s_yhi = -1;
-    s_mk_end[buf] = s_mk;
-}
-
-/* The counter box in STOP black, so the gaps in the digits don't smear */
-static void stop_box(unsigned char *scr)
-{
-    int y, g, k;
-
-    for (y = 0; y < 48; y++) {
-        unsigned long *row = (unsigned long *)(scr + y * SCANLINE_BYTES);
-        for (g = 0; g < DIGITS_W / 16; g++)
-            for (k = 0; k < POLY_LONGS; k++)
-                row[g * POLY_LONGS + k] = stop_pat[k];
-    }
-}
-#endif
 
 /* ---------- render one frame ---------- */
 static unsigned long xform_ms;
@@ -402,11 +260,10 @@ static unsigned long paint_ms;
 static void render_frame(unsigned char *scr, int buf, short box[4], int angle_y, int angle_x)
 {
     unsigned long t0, t1;
-    int f;
+    int i;
 
 #if SMEAR
-    (void)box;
-    unmark(buf);
+    smear_begin(buf);
 #else
     (void)buf;
     tt_clear_box(scr, PLANES, box[0], box[1], box[2], box[3]);
@@ -418,22 +275,20 @@ static void render_frame(unsigned char *scr, int buf, short box[4], int angle_y,
     xform_ms = (TT_HZ200 - t0) * 5UL;
 
     t1 = TT_HZ200;
-    /* convex: backface culling is the whole visibility story */
-    for (f = 0; f < NF; f++) {
+    /* convex: backface culling is the whole visibility story. Faces only
+     * meet at edges, where the last one filled or the first one smeared
+     * wins, so smear mode takes them in reverse for the same picture. */
+    for (i = 0; i < NF; i++) {
+        int f = SMEAR ? NF - 1 - i : i;
         int v0 = fvert[f][0], v1 = fvert[f][1], v2 = fvert[f][2];
         long area = (long)(vsx[v1] - vsx[v0]) * (vsy[v2] - vsy[v0])
                   - (long)(vsy[v1] - vsy[v0]) * (vsx[v2] - vsx[v0]);
         if (area >= 0)
             continue;
-#if SMEAR
-        colour_pat(face_pat, face_colour(f));
-        add_face(scr, f);
-#else
-        fill_quad(scr, f, face_colour(f));
-#endif
+        draw_quad(scr, f, face_colour(f));
     }
 #if SMEAR
-    stop_marks(scr, buf);
+    smear_end(scr, buf);
 #endif
     paint_ms = (TT_HZ200 - t1) * 5UL;
 }
@@ -471,11 +326,9 @@ int main(void)
     build_mesh();
     build_palette();
 #if SMEAR
-    smear_init();
-    tt_start_mode(VIDEO_MODE | TT_SMEAR, screens[1], palette, 256);
-#else
-    tt_start_mode(VIDEO_MODE, screens[1], palette, 256);
+    smear_init(STOP);
 #endif
+    tt_start_mode(VIDEO_MODE | (SMEAR ? TT_SMEAR : 0), screens[1], palette, 256);
 
     while (1) {
         unsigned char *draw = screens[cur];
@@ -483,7 +336,7 @@ int main(void)
 
         render_frame(draw, cur, boxes[cur], angle_y, angle_x);
 #if SMEAR
-        stop_box(draw);
+        smear_box(draw, DIGITS_W, 48);
 #else
         tt_clear_box(draw, PLANES, 0, 0, DIGITS_W - 1, 47);
 #endif

@@ -14,6 +14,10 @@
  * res. TTLOW=1 builds it for TT low res instead: 320x480 with 40 shades of
  * the 256 colours for each of the four materials.
  *
+ * Built with SMEAR=1 (JETSMR.TOS, or JETSMRL.TOS in TT low), it uses the TT
+ * shifter's smear mode instead of filling: smear.h draws the triangles front
+ * to back, a pixel where each visible span starts, and clears only those.
+ *
  * White numbers top left: total frame ms, FPU transform ms, paint ms
  * (200 Hz system tick).
  */
@@ -62,26 +66,50 @@
 #  define DIGITS_W   32
 #  define SHADES     40               /* per material: palette 1..160   */
 #endif
+#ifndef SMEAR
+#define SMEAR 0
+#endif
 #define SCREEN_H       480
 #define CENTRE_X       (SCREEN_W / 2)
 #define CENTRE_Y       (SCREEN_H / 2)
 #define SCANLINE_BYTES TT_LINE_BYTES
 
-#include "poly.h"
+#if SMEAR
+#  define POLY_NO_FILL
+#  include "poly.h"
+#  include "smear.h"
+#  define draw_poly smear_poly
+#else
+#  include "poly.h"
+#  define draw_poly fill_poly
+#endif
 
 /* ---------- palette: 3DOS's teal sky and paint scheme ---------- */
+/* Smear mode needs a STOP: a colour that isn't 0 but looks like the sky.
+ * TT low has room for it; in TT med 0xBBB makes way, the hull's two levels
+ * of it going one to each neighbour. */
+#if SMEAR && !TTLOW
+#  define STOP 12
+#  define GREY_B 0x188
+#  define HULL_B 11, 13
+#else
+#  define STOP 254
+#  define GREY_B 0xBBB
+#  define HULL_B 12, 12
+#endif
+
 static const unsigned short scheme[16] = {
     0x188,                                 /* 0      sky                 */
     0x711, 0xD22,                          /* 1-2    engine red          */
     0x127, 0x24B, 0x57F,                   /* 3-5    canopy blue         */
     0x334, 0x445, 0x556, 0x667, 0x889,     /* 6-15   grey ramp, shared   */
-    0x99A, 0xBBB, 0xCCC, 0xEEE, 0xFFF,     /*        by hull and wings   */
+    0x99A, GREY_B, 0xCCC, 0xEEE, 0xFFF,    /*        by hull and wings   */
 };
 
 /* Each material's nine lighting levels, darkest first, as colours of the
  * scheme. TT low spreads SHADES shades of its own along each. */
 static const unsigned char ramp[4][9] = {
-    {  8,  9, 10, 11, 12, 12, 13, 14, 15 },   /* F22_HULL:   light grey */
+    {  8,  9, 10, 11, HULL_B, 13, 14, 15 },   /* F22_HULL:   light grey */
     {  6,  6,  7,  7,  8,  8,  9,  9, 10 },   /* F22_WING:   dark grey  */
     {  3,  3,  3,  4,  4,  4,  5,  5,  5 },   /* F22_CANOPY: blue       */
     {  1,  1,  1,  1,  2,  2,  2,  2,  2 },   /* F22_ENGINE: red        */
@@ -110,6 +138,7 @@ static void build_palette(void)
         tt_ramp(palette + 1 + m * SHADES, SHADES, (const unsigned char (*)[3])keys, 9);
     }
     palette[255] = 0xFFF;                   /* the ms digits         */
+    palette[STOP] = scheme[0];
 #endif
 }
 
@@ -248,8 +277,8 @@ static int face_colour(int f)
 #endif
 }
 
-/* ---------- one triangle through poly.h's span filler ---------- */
-static void fill_tri(unsigned char *scr, int f, int c)
+/* ---------- one triangle through poly.h, or smear.h ---------- */
+static void draw_tri(unsigned char *scr, int f, int c)
 {
     short xs[3], ys[3];
     int k;
@@ -258,10 +287,10 @@ static void fill_tri(unsigned char *scr, int f, int c)
         xs[k] = vsx[f22_faces[f][k]];
         ys[k] = vsy[f22_faces[f][k]];
     }
-    fill_poly(scr, xs, ys, 3, c);
+    draw_poly(scr, xs, ys, 3, c);
 }
 
-/* ---------- painter's sort: depth buckets, far-to-near ---------- */
+/* ---------- depth buckets: far to near for the painter, near to far smeared ---------- */
 #define NBUCKET 256
 static short bucket_head[NBUCKET];
 static short face_next[NF];
@@ -271,22 +300,32 @@ static unsigned long xform_ms;   /* vertex-pipeline share of the frame */
 static unsigned long paint_ms;   /* lighting + span-fill share          */
 
 /* The sky is colour 0, so a clear paints it. No blitter on the TT: the
- * 68030 clears, and only the box last drawn in. */
-static void render_frame(unsigned char *scr, short box[4], int angle_y, int angle_x)
+ * 68030 clears, and only the box last drawn in, or in smear mode only the
+ * pixels. */
+static void render_frame(unsigned char *scr, int buf, short box[4], int angle_y, int angle_x)
 {
     unsigned long t0, t1;
-    int f, b;
+    int i, b;
 
+#if SMEAR
+    smear_begin(buf);
+#else
+    (void)buf;
     tt_clear_box(scr, PLANES, box[0], box[1], box[2], box[3]);
+#endif
     t0 = TT_HZ200;
     build_matrix(angle_y, angle_x);
     build_light();
     xform_vertices(box);
     xform_ms = (TT_HZ200 - t0) * 5UL;
 
-    /* cull + depth-bucket the visible triangles (integer only) */
+    /* cull + depth-bucket the visible triangles (integer only). Smear mode
+     * draws front to back, where the first triangle at a pixel wins, not
+     * the last: bucketing them in reverse reverses each bucket too, for the
+     * same picture. */
     for (b = 0; b < NBUCKET; b++) bucket_head[b] = -1;
-    for (f = 0; f < NF; f++) {
+    for (i = 0; i < NF; i++) {
+        int f = SMEAR ? NF - 1 - i : i;
         int v0 = f22_faces[f][0], v1 = f22_faces[f][1], v2 = f22_faces[f][2];
         long area = (long)(vsx[v1] - vsx[v0]) * (vsy[v2] - vsy[v0])
                   - (long)(vsy[v1] - vsy[v0]) * (vsx[v2] - vsx[v0]);
@@ -301,18 +340,34 @@ static void render_frame(unsigned char *scr, short box[4], int angle_y, int angl
     }
 
     t1 = TT_HZ200;
+#if !SMEAR
     /* painter: far (large zc) first */
     for (b = NBUCKET - 1; b >= 0; b--) {
+#else
+    /* near first, each triangle behind the ones before it */
+    for (b = 0; b < NBUCKET; b++) {
+#endif
         short f2 = bucket_head[b];
         while (f2 >= 0) {
-            fill_tri(scr, f2, face_colour(f2));
+            draw_tri(scr, f2, face_colour(f2));
             f2 = face_next[f2];
         }
     }
+#if SMEAR
+    smear_end(scr, buf);
+#endif
     paint_ms = (TT_HZ200 - t1) * 5UL;
 }
 
 /* ---------- main ---------- */
+#if !SMEAR
+#  define PROG_NAME "JETMESH.TOS"
+#elif !TTLOW
+#  define PROG_NAME "JETSMR.TOS"
+#else
+#  define PROG_NAME "JETSMRL.TOS"
+#endif
+
 int main(void)
 {
     static short boxes[2][4] = { { 0, 0, -1, -1 }, { 0, 0, -1, -1 } };
@@ -323,12 +378,12 @@ int main(void)
     int bob = 0;    /* phase of the camera-elevation swing */
     long ssp;
 
-    if (!tt_check("JETMESH.TOS"))
+    if (!tt_check(PROG_NAME))
         return 1;
     screens[0] = tt_alloc_screen();
     screens[1] = tt_alloc_screen();
     if (!screens[0] || !screens[1]) {
-        (void)Cconws("JETMESH.TOS: not enough ST-RAM for two screens.\r\n");
+        (void)Cconws(PROG_NAME ": not enough ST-RAM for two screens.\r\n");
         tt_free_screens();
         return 1;
     }
@@ -338,7 +393,10 @@ int main(void)
     tt_set_cacr(TT_CACR_ON);
     build_mesh();
     build_palette();
-    tt_start_mode(VIDEO_MODE, screens[1], palette,
+#if SMEAR
+    smear_init(STOP);
+#endif
+    tt_start_mode(VIDEO_MODE | (SMEAR ? TT_SMEAR : 0), screens[1], palette,
                   (int)(sizeof(palette) / sizeof(palette[0])));
 
     while (1) {
@@ -346,8 +404,12 @@ int main(void)
         unsigned long tick = TT_HZ200;
         int elev = ELEV_MID + (int)(lut_sin(bob) * ELEV_SWING);
 
-        render_frame(draw, boxes[cur], spin, elev);
+        render_frame(draw, cur, boxes[cur], spin, elev);
+#if SMEAR
+        smear_box(draw, DIGITS_W, 48);
+#else
         tt_clear_box(draw, PLANES, 0, 0, DIGITS_W - 1, 47);
+#endif
         tt_draw_ms(draw, VIDEO_MODE, 0, (TT_HZ200 - tick) * 5UL); /* frame */
         tt_draw_ms(draw, VIDEO_MODE, 1, xform_ms);                /* FPU   */
         tt_draw_ms(draw, VIDEO_MODE, 2, paint_ms);                /* fills */

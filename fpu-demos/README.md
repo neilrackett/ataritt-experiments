@@ -73,11 +73,14 @@ each shaded on its own ramp.
   culling, depth-bucket sorting, fixed-point lighting and span filling
 - Spans are filled a long (two bitplanes) at a time, by the renderer the
   three demos share in `poly.h`
-- `CUBESMR.TOS` (TT medium) and `CUBESMRL.TOS` (TT low) draw the cube in
-  the TT shifter's smear mode, where a pixel of colour 0 takes the colour of
-  the last one to its left that isn't: each face needs just one pixel a line
-  where its span starts, and only those pixels need clearing. Both are
-  noticeably faster than `CUBEMESH.TOS`
+- All three come in builds for the TT shifter's smear mode, where a pixel
+  of colour 0 takes the colour of the last one to its left that isn't:
+  `CUBESMR.TOS`, `KNOTSMR.TOS` and `JETSMR.TOS` in TT medium, and
+  `CUBESMRL.TOS`, `KNOTSMRL.TOS` and `JETSMRL.TOS` in TT low. Faces are
+  drawn front to back, with a pixel only where each visible span starts,
+  and only those pixels are cleared (`smear.h`). The cube's big faces make
+  it twice as fast; the knot's and jet's small ones save less than keeping
+  track of what's hidden costs, so in Hatari they're a little slower
 
 ### Mandelbrot
 

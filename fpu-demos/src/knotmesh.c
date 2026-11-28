@@ -15,6 +15,10 @@
  * TT low res instead: 320x480 with 48 shades of the 256 colours on the
  * light's ramp, so neighbouring facets rarely share one.
  *
+ * Built with SMEAR=1 (KNOTSMR.TOS, or KNOTSMRL.TOS in TT low), it uses the
+ * TT shifter's smear mode instead of filling: smear.h draws the facets front
+ * to back, a pixel where each visible span starts, and clears only those.
+ *
  * The TT's 68882 sits on the 68030's coprocessor bus, so the transform is
  * plain C built -m68881: the compiler issues real FPU instructions and keeps
  * the intermediates in FP0-FP7 by itself.
@@ -72,12 +76,23 @@
 #  define SHADE_BIAS (0x10000L / 26)
 #  define DIGITS_W   32
 #endif
+#ifndef SMEAR
+#define SMEAR 0
+#endif
 #define SCREEN_H       480
 #define CENTRE_X       (SCREEN_W / 2)
 #define CENTRE_Y       (SCREEN_H / 2)
 #define SCANLINE_BYTES TT_LINE_BYTES
 
-#include "poly.h"
+#if SMEAR
+#  define POLY_NO_FILL
+#  include "poly.h"
+#  include "smear.h"
+#  define draw_poly smear_poly
+#else
+#  include "poly.h"
+#  define draw_poly fill_poly
+#endif
 
 /* ---------- palette: same cyan->white ramp as the raymarcher ---------- */
 /* Its 14 lit colours as 4-bit levels: TT med shows them as they are, TT low
@@ -88,6 +103,9 @@ static const unsigned char ramp_keys[14][3] = {
     { 9, 14, 15 }, { 11, 14, 15 }, { 13, 15, 15 }, { 15, 15, 15 },
 };
 static unsigned short palette[256];
+
+/* Smear mode's STOP: a black that isn't colour 0, free in both palettes */
+#define STOP (TTLOW ? 254 : 1)
 
 static void build_palette(void)
 {
@@ -100,6 +118,7 @@ static void build_palette(void)
     tt_ramp(palette + SHADE_LO, SHADE_N, ramp_keys, 14);
     palette[255] = 0xFFF;                   /* the ms digits          */
 #endif
+    palette[STOP] = 0x000;
 }
 
 /* ---------- vec3 ---------- */
@@ -285,8 +304,8 @@ static int face_colour(int f)
     return (int)idx;
 }
 
-/* ---------- one face through poly.h's span filler ---------- */
-static void fill_quad(unsigned char *scr, int f, int c)
+/* ---------- one face through poly.h, or smear.h ---------- */
+static void draw_quad(unsigned char *scr, int f, int c)
 {
     short xs[4], ys[4];
     int k;
@@ -295,10 +314,10 @@ static void fill_quad(unsigned char *scr, int f, int c)
         xs[k] = vsx[fvert[f][k]];
         ys[k] = vsy[fvert[f][k]];
     }
-    fill_poly(scr, xs, ys, 4, c);
+    draw_poly(scr, xs, ys, 4, c);
 }
 
-/* ---------- painter's sort: depth buckets, far-to-near ---------- */
+/* ---------- depth buckets: far to near for the painter, near to far smeared ---------- */
 #define NBUCKET 256
 static short bucket_head[NBUCKET];
 static short face_next[NF];
@@ -307,22 +326,32 @@ static short face_next[NF];
 static unsigned long xform_ms;   /* vertex-pipeline share of the frame */
 static unsigned long paint_ms;   /* lighting + span-fill share          */
 
-/* No blitter on the TT, so the 68030 clears - only the box last drawn in */
-static void render_frame(unsigned char *scr, short box[4], int angle_y, int angle_x)
+/* No blitter on the TT, so the 68030 clears - only the box last drawn in,
+ * or in smear mode only the pixels */
+static void render_frame(unsigned char *scr, int buf, short box[4], int angle_y, int angle_x)
 {
     unsigned long t0, t1;
-    int f, b;
+    int i, b;
 
+#if SMEAR
+    smear_begin(buf);
+#else
+    (void)buf;
     tt_clear_box(scr, PLANES, box[0], box[1], box[2], box[3]);
+#endif
     t0 = TT_HZ200;
     build_matrix(angle_y, angle_x);
     build_light();
     xform_vertices(box);
     xform_ms = (TT_HZ200 - t0) * 5UL;
 
-    /* cull + depth-bucket the visible faces (integer only) */
+    /* cull + depth-bucket the visible faces (integer only). Smear mode
+     * draws front to back, where the first face at a pixel wins, not the
+     * last: bucketing the faces in reverse reverses each bucket too, for
+     * the same picture. */
     for (b = 0; b < NBUCKET; b++) bucket_head[b] = -1;
-    for (f = 0; f < NF; f++) {
+    for (i = 0; i < NF; i++) {
+        int f = SMEAR ? NF - 1 - i : i;
         int v0 = fvert[f][0], v1 = fvert[f][1], v2 = fvert[f][2];
         long area = (long)(vsx[v1] - vsx[v0]) * (vsy[v2] - vsy[v0])
                   - (long)(vsy[v1] - vsy[v0]) * (vsx[v2] - vsx[v0]);
@@ -338,18 +367,34 @@ static void render_frame(unsigned char *scr, short box[4], int angle_y, int angl
     }
 
     t1 = TT_HZ200;
+#if !SMEAR
     /* painter: far (large zc) first */
     for (b = NBUCKET - 1; b >= 0; b--) {
+#else
+    /* near first, each face behind the ones before it */
+    for (b = 0; b < NBUCKET; b++) {
+#endif
         short f2 = bucket_head[b];
         while (f2 >= 0) {
-            fill_quad(scr, f2, face_colour(f2));
+            draw_quad(scr, f2, face_colour(f2));
             f2 = face_next[f2];
         }
     }
+#if SMEAR
+    smear_end(scr, buf);
+#endif
     paint_ms = (TT_HZ200 - t1) * 5UL;
 }
 
 /* ---------- main ---------- */
+#if !SMEAR
+#  define PROG_NAME "KNOTMESH.TOS"
+#elif !TTLOW
+#  define PROG_NAME "KNOTSMR.TOS"
+#else
+#  define PROG_NAME "KNOTSMRL.TOS"
+#endif
+
 int main(void)
 {
     static short boxes[2][4] = { { 0, 0, -1, -1 }, { 0, 0, -1, -1 } };
@@ -358,12 +403,12 @@ int main(void)
     int cur = 0, angle_y = 0, angle_x = 0;
     long ssp;
 
-    if (!tt_check("KNOTMESH.TOS"))
+    if (!tt_check(PROG_NAME))
         return 1;
     screens[0] = tt_alloc_screen();
     screens[1] = tt_alloc_screen();
     if (!screens[0] || !screens[1]) {
-        (void)Cconws("KNOTMESH.TOS: not enough ST-RAM for two screens.\r\n");
+        (void)Cconws(PROG_NAME ": not enough ST-RAM for two screens.\r\n");
         tt_free_screens();
         return 1;
     }
@@ -373,14 +418,21 @@ int main(void)
     tt_set_cacr(TT_CACR_ON);
     build_mesh();
     build_palette();
-    tt_start_mode(VIDEO_MODE, screens[1], palette, 256);
+#if SMEAR
+    smear_init(STOP);
+#endif
+    tt_start_mode(VIDEO_MODE | (SMEAR ? TT_SMEAR : 0), screens[1], palette, 256);
 
     while (1) {
         unsigned char *draw = screens[cur];
         unsigned long tick = TT_HZ200;
 
-        render_frame(draw, boxes[cur], angle_y, angle_x);
+        render_frame(draw, cur, boxes[cur], angle_y, angle_x);
+#if SMEAR
+        smear_box(draw, DIGITS_W, 48);
+#else
         tt_clear_box(draw, PLANES, 0, 0, DIGITS_W - 1, 47);
+#endif
         tt_draw_ms(draw, VIDEO_MODE, 0, (TT_HZ200 - tick) * 5UL); /* frame */
         tt_draw_ms(draw, VIDEO_MODE, 1, xform_ms);                /* FPU   */
         tt_draw_ms(draw, VIDEO_MODE, 2, paint_ms);                /* fills */
