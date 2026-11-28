@@ -1,0 +1,14 @@
+# Build products
+dist/
+build/
+
+# Scratch
+tmp/
+
+# Not ours to give away: ST Action's disk with the Flood demo, and screens
+# taken from Flood and STDOOM as they ran
+disk/
+pictures/
+
+# macOS
+.DS_Store
