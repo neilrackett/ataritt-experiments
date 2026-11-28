@@ -18,15 +18,27 @@ come in versions that use the TT shifter's smear mode instead of filling.
 
 See [fpu-demos](fpu-demos/README.md).
 
+### Undither
+
+<img src="undither/docs/title.png" width="320" /> <img src="undither/docs/title-undithered.png" width="320" />
+
+ST low res programs on a TT, in TT low res, with their dithering turned
+into colours as they draw. The program doesn't know: the 68030's MMU keeps
+its writes to the video registers, and each frame its screen is redrawn in
+256 colours, with every chequerboard shown as the colour it stands for.
+
+See [undither](undither/README.md).
+
 ## Build
 
-Each experiment has its own folder, with its own `Makefile` and README.
-The quickest way to build one is to install
+Each experiment has its own folder, with its own `Makefile` and a README
+that says how to build it. All you need for most of them is
 [atarist-toolkit-docker](https://github.com/sidecartridge/atarist-toolkit-docker),
-then run in its folder:
+then in the experiment's folder:
 
 ```sh
-stcmd make
+stcmd make      # fpu-demos
+make            # undither, which runs stcmd itself
 ```
 
 The programs go in that folder's `dist` folder.
