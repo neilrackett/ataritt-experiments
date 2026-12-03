@@ -15,9 +15,10 @@
  * TT low res instead: 320x480 with 48 shades of the 256 colours on the
  * light's ramp, so neighbouring facets rarely share one.
  *
- * Built with SMEAR=1 (KNOTSMR.TOS, or KNOTSMRL.TOS in TT low), it uses the
- * TT shifter's smear mode instead of filling: smear.h draws the facets front
- * to back, a pixel where each visible span starts, and clears only those.
+ * Built with SMEAR=1 (dist/smearmed, or dist/smearlow in TT low), it uses
+ * the TT shifter's smear mode instead of filling: smear.h draws the facets
+ * front to back, a pixel where each visible span starts, and clears only
+ * those.
  *
  * The TT's 68882 sits on the 68030's coprocessor bus, so the transform is
  * plain C built -m68881: the compiler issues real FPU instructions and keeps
@@ -387,13 +388,7 @@ static void render_frame(unsigned char *scr, int buf, short box[4], int angle_y,
 }
 
 /* ---------- main ---------- */
-#if !SMEAR
-#  define PROG_NAME "KNOTMESH.TOS"
-#elif !TTLOW
-#  define PROG_NAME "KNOTSMR.TOS"
-#else
-#  define PROG_NAME "KNOTSMRL.TOS"
-#endif
+#define PROG_NAME "KNOTMESH.TOS"
 
 int main(void)
 {

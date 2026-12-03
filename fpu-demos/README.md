@@ -36,9 +36,9 @@ They also make use of the rest of the TT:
 | Demo       | Binary                      | Mode   | Speed (TT)¹       | Speed (Mega STE)² |
 | ---------- | --------------------------- | ------ | ----------------- | ----------------- |
 | Raymarcher | `TORUS.TOS` / `TORUSHI.TOS` | TT low | ~5 fps / ~1.3 fps | Seconds per frame |
-| Cube       | `CUBEMESH.TOS`              | TT med | 60 fps            | ~50 fps           |
-| Mesh       | `KNOTMESH.TOS`              | TT med | ~15 fps           | ~6 fps            |
-| Jet        | `JETMESH.TOS`               | TT med | ~20 fps           | ~10 fps           |
+| Cube       | `filled/CUBEMESH.TOS`       | TT med | 60 fps            | ~50 fps           |
+| Mesh       | `filled/KNOTMESH.TOS`       | TT med | ~15 fps           | ~6 fps            |
+| Jet        | `filled/JETMESH.TOS`        | TT med | ~20 fps           | ~10 fps           |
 | Mandelbrot | `MANDEL.TOS`                | TT low | 5–8 s a frame     | 10–50 s a frame   |
 
 ¹ TT with TOS 3.06.
@@ -73,12 +73,12 @@ each shaded on its own ramp.
   culling, depth-bucket sorting, fixed-point lighting and span filling
 - Spans are filled a long (two bitplanes) at a time, by the renderer the
   three demos share in `poly.h`
-- All three come in builds for the TT shifter's smear mode, where a pixel
-  of colour 0 takes the colour of the last one to its left that isn't:
-  `CUBESMR.TOS`, `KNOTSMR.TOS` and `JETSMR.TOS` in TT medium, and
-  `CUBESMRL.TOS`, `KNOTSMRL.TOS` and `JETSMRL.TOS` in TT low. Faces are
-  drawn front to back, with a pixel only where each visible span starts,
-  and only those pixels are cleared (`smear.h`). The cube's big faces make
+- All three also come in builds for the TT shifter's smear mode, where a
+  pixel of colour 0 takes the colour of the last one to its left that
+  isn't, with the same names in `smearmed` (TT medium) and `smearlow` (TT
+  low), beside the filled ones in `filled`. Faces are drawn front to back,
+  with a pixel only where each visible span starts, and only those pixels
+  are cleared (`smear.h`). The cube's big faces make
   it twice as fast; the knot's and jet's small ones save less than keeping
   track of what's hidden costs, so in Hatari they're a little slower
 
@@ -97,8 +97,9 @@ five self-similar points until the 68882's 64-bit mantissa runs out at 2^46.
 
 ## Running
 
-You'll need an Atari TT030 with a 68882 FPU. Copy the `.TOS` files to your TT
-and run them from the desktop; Esc quits. The numbers top left are frame
+You'll need an Atari TT030 with a 68882 FPU. Copy the `.TOS` files and the
+`filled`, `smearmed` and `smearlow` folders to your TT and run them from the
+desktop; Esc quits. The numbers top left are frame
 times in ms (split into FPU and painting time in the polygon demos).
 
 To try them in Hatari:
@@ -118,9 +119,10 @@ and run:
 stcmd make
 ```
 
-Outputs the `.TOS` files in the `dist` folder. `make TTLOW=1` builds the
-polygon demos for TT low, with finer shading but coarser edges (`make clean`
-first). Speed and quality settings are `#define`s near the top of each demo
+Outputs the `.TOS` files in the `dist` folder, with the polygon demos in a
+folder for each build: `filled`, `smearmed` and `smearlow`. `make TTLOW=1`
+fills them in TT low instead, with finer shading but coarser edges (`make
+clean` first). Speed and quality settings are `#define`s near the top of each demo
 in `src`.
 
 ## Licence

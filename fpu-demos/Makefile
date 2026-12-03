@@ -6,18 +6,21 @@
 #   make            build all the demos
 #   make lores      dist/TORUS.TOS     raymarcher, 80x60 chunky blocks
 #   make hires      dist/TORUSHI.TOS   raymarcher, 160x120 chunky blocks
-#   make mesh       dist/KNOTMESH.TOS  polygon mesh, 640x480
-#   make cube       dist/CUBEMESH.TOS  classic spinning cube (benchmark)
-#   make jet        dist/JETMESH.TOS   F-22 model from 3DOS, 640x480
 #   make mandel     dist/MANDEL.TOS    endless shining Mandelbrot zoom
-#   make smear      dist/CUBESMR.TOS   the cube, knot and jet in the TT
-#                   dist/KNOTSMR.TOS   shifter's smear mode, in TT med,
-#                   dist/JETSMR.TOS    and in TT low: CUBESMRL.TOS,
-#                                      KNOTSMRL.TOS and JETSMRL.TOS
+#   make mesh       KNOTMESH.TOS       polygon mesh
+#   make cube       CUBEMESH.TOS       classic spinning cube (benchmark)
+#   make jet        JETMESH.TOS        F-22 model from 3DOS
 #   make clean      remove dist/
 #
-# The polygon demos run in TT medium res (640x480, 16 colours); build them
-# with `make TTLOW=1` for TT low res instead (320x480, 256 colours, finer
+# The three polygon demos are each built three ways, a folder for each:
+#
+#   make filled     dist/filled/       filled, in TT med (640x480)
+#   make smearmed   dist/smearmed/     the TT shifter's smear mode, TT med
+#   make smearlow   dist/smearlow/     smear mode in TT low (320x480)
+#   make smear      both smear folders
+#
+# mesh, cube and jet build just that demo, in all three. Build with
+# `make TTLOW=1` to fill in TT low res instead (320x480, 256 colours, finer
 # shading for coarser edges). `make clean` first: the binaries don't
 # remember which they were.
 #
@@ -55,26 +58,38 @@ define build
 	$(FLAGS) -s $(PRGFLAGS) $@
 endef
 
-.PHONY: all lores hires mesh cube jet mandel smear clean
+# The polygon demos' builds: filled, and smeared in TT med and TT low
+FILLED := -O3 -DTTLOW=$(TTLOW)
+SMRMED := -O3 -DSMEAR=1 -DTTLOW=0
+SMRLOW := -O3 -DSMEAR=1 -DTTLOW=1
+MESHES := KNOTMESH CUBEMESH JETMESH
+FOLDERS := filled smearmed smearlow
 
-all: lores hires mesh cube jet mandel smear
+.PHONY: all lores hires mesh cube jet mandel $(FOLDERS) smear clean
+
+all: lores hires mandel $(FOLDERS)
 
 lores: $(DIST)/TORUS.TOS
 
 hires: $(DIST)/TORUSHI.TOS
 
-mesh: $(DIST)/KNOTMESH.TOS
-
-cube: $(DIST)/CUBEMESH.TOS
-
-jet: $(DIST)/JETMESH.TOS
-
 mandel: $(DIST)/MANDEL.TOS
 
-smear: $(DIST)/CUBESMR.TOS $(DIST)/CUBESMRL.TOS $(DIST)/KNOTSMR.TOS \
-       $(DIST)/KNOTSMRL.TOS $(DIST)/JETSMR.TOS $(DIST)/JETSMRL.TOS
+mesh: $(FOLDERS:%=$(DIST)/%/KNOTMESH.TOS)
 
-$(DIST):
+cube: $(FOLDERS:%=$(DIST)/%/CUBEMESH.TOS)
+
+jet: $(FOLDERS:%=$(DIST)/%/JETMESH.TOS)
+
+filled: $(MESHES:%=$(DIST)/filled/%.TOS)
+
+smearmed: $(MESHES:%=$(DIST)/smearmed/%.TOS)
+
+smearlow: $(MESHES:%=$(DIST)/smearlow/%.TOS)
+
+smear: smearmed smearlow
+
+$(DIST) $(FOLDERS:%=$(DIST)/%):
 	mkdir -p $@
 
 ## Real-time SDF raymarcher in TT low res (256 colours): every pixel is
@@ -87,38 +102,40 @@ $(DIST)/TORUSHI.TOS: $(SRC)/torus.c $(SRC)/sintab.h $(DEPS) | $(DIST)
 
 ## Faceted mesh in TT medium res: the 68882 does vertex transform and
 ## projection, the 68030 integer cull/sort/span-fill. Built for frame rate.
-$(DIST)/KNOTMESH.TOS: $(SRC)/knotmesh.c $(POLY) | $(DIST)
-	$(call build,-O3 -DTTLOW=$(TTLOW))
+## In smear mode (smear.h) the faces are drawn front to back, with a pixel
+## where each visible span starts instead of a fill.
+$(DIST)/filled/KNOTMESH.TOS: $(SRC)/knotmesh.c $(POLY) | $(DIST)/filled
+	$(call build,$(FILLED))
+
+$(DIST)/smearmed/KNOTMESH.TOS: $(SRC)/knotmesh.c $(SMEAR) | $(DIST)/smearmed
+	$(call build,$(SMRMED))
+
+$(DIST)/smearlow/KNOTMESH.TOS: $(SRC)/knotmesh.c $(SMEAR) | $(DIST)/smearlow
+	$(call build,$(SMRLOW))
 
 ## The traditional spinning cube: minimum geometry, same pipeline.
-$(DIST)/CUBEMESH.TOS: $(SRC)/cubemesh.c $(POLY) | $(DIST)
-	$(call build,-O3 -DTTLOW=$(TTLOW))
+$(DIST)/filled/CUBEMESH.TOS: $(SRC)/cubemesh.c $(POLY) | $(DIST)/filled
+	$(call build,$(FILLED))
+
+$(DIST)/smearmed/CUBEMESH.TOS: $(SRC)/cubemesh.c $(SMEAR) | $(DIST)/smearmed
+	$(call build,$(SMRMED))
+
+$(DIST)/smearlow/CUBEMESH.TOS: $(SRC)/cubemesh.c $(SMEAR) | $(DIST)/smearlow
+	$(call build,$(SMRLOW))
 
 ## The low-poly F-22 from 3DOS (model data in f22.h): the mesh pipeline
 ## with four materials and a 200-triangle painter's sort.
-$(DIST)/JETMESH.TOS: $(SRC)/jetmesh.c $(SRC)/f22.h $(POLY) | $(DIST)
-	$(call build,-O3 -DTTLOW=$(TTLOW))
+$(DIST)/filled/JETMESH.TOS: $(SRC)/jetmesh.c $(SRC)/f22.h $(POLY) \
+                            | $(DIST)/filled
+	$(call build,$(FILLED))
 
-## The three again in the TT shifter's smear mode (smear.h): front to back,
-## a pixel where each visible span starts instead of a fill, in TT med and
-## in TT low.
-$(DIST)/CUBESMR.TOS: $(SRC)/cubemesh.c $(SMEAR) | $(DIST)
-	$(call build,-O3 -DSMEAR=1 -DTTLOW=0)
+$(DIST)/smearmed/JETMESH.TOS: $(SRC)/jetmesh.c $(SRC)/f22.h $(SMEAR) \
+                              | $(DIST)/smearmed
+	$(call build,$(SMRMED))
 
-$(DIST)/CUBESMRL.TOS: $(SRC)/cubemesh.c $(SMEAR) | $(DIST)
-	$(call build,-O3 -DSMEAR=1 -DTTLOW=1)
-
-$(DIST)/KNOTSMR.TOS: $(SRC)/knotmesh.c $(SMEAR) | $(DIST)
-	$(call build,-O3 -DSMEAR=1 -DTTLOW=0)
-
-$(DIST)/KNOTSMRL.TOS: $(SRC)/knotmesh.c $(SMEAR) | $(DIST)
-	$(call build,-O3 -DSMEAR=1 -DTTLOW=1)
-
-$(DIST)/JETSMR.TOS: $(SRC)/jetmesh.c $(SRC)/f22.h $(SMEAR) | $(DIST)
-	$(call build,-O3 -DSMEAR=1 -DTTLOW=0)
-
-$(DIST)/JETSMRL.TOS: $(SRC)/jetmesh.c $(SRC)/f22.h $(SMEAR) | $(DIST)
-	$(call build,-O3 -DSMEAR=1 -DTTLOW=1)
+$(DIST)/smearlow/JETMESH.TOS: $(SRC)/jetmesh.c $(SRC)/f22.h $(SMEAR) \
+                              | $(DIST)/smearlow
+	$(call build,$(SMRLOW))
 
 ## Endless Mandelbrot zoom in TT low res: the 68882 iterates in its 80-bit
 ## registers and branches on its own compare; a VBL shines 208 colours.

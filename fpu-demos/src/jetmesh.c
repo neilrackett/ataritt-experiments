@@ -14,9 +14,10 @@
  * res. TTLOW=1 builds it for TT low res instead: 320x480 with 40 shades of
  * the 256 colours for each of the four materials.
  *
- * Built with SMEAR=1 (JETSMR.TOS, or JETSMRL.TOS in TT low), it uses the TT
- * shifter's smear mode instead of filling: smear.h draws the triangles front
- * to back, a pixel where each visible span starts, and clears only those.
+ * Built with SMEAR=1 (dist/smearmed, or dist/smearlow in TT low), it uses
+ * the TT shifter's smear mode instead of filling: smear.h draws the
+ * triangles front to back, a pixel where each visible span starts, and
+ * clears only those.
  *
  * White numbers top left: total frame ms, FPU transform ms, paint ms
  * (200 Hz system tick).
@@ -360,13 +361,7 @@ static void render_frame(unsigned char *scr, int buf, short box[4], int angle_y,
 }
 
 /* ---------- main ---------- */
-#if !SMEAR
-#  define PROG_NAME "JETMESH.TOS"
-#elif !TTLOW
-#  define PROG_NAME "JETSMR.TOS"
-#else
-#  define PROG_NAME "JETSMRL.TOS"
-#endif
+#define PROG_NAME "JETMESH.TOS"
 
 int main(void)
 {

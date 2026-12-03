@@ -17,9 +17,9 @@
  * plain C built -m68881: the compiler issues real FPU instructions and keeps
  * the intermediates in FP0-FP7 by itself.
  *
- * Built with SMEAR=1 (CUBESMR.TOS, or CUBESMRL.TOS in TT low), it uses the
- * TT shifter's smear mode instead of filling: smear.h draws a pixel where
- * each span starts and one where the cube ends, and clears only those.
+ * Built with SMEAR=1 (dist/smearmed, or dist/smearlow in TT low), it uses
+ * the TT shifter's smear mode instead of filling: smear.h draws a pixel
+ * where each span starts and one where the cube ends, and clears only those.
  *
  * White numbers top left: total frame ms, FPU transform ms, paint ms
  * (200 Hz system tick).
@@ -294,13 +294,7 @@ static void render_frame(unsigned char *scr, int buf, short box[4], int angle_y,
 }
 
 /* ---------- main ---------- */
-#if !SMEAR
-#  define PROG_NAME "CUBEMESH.TOS"
-#elif !TTLOW
-#  define PROG_NAME "CUBESMR.TOS"
-#else
-#  define PROG_NAME "CUBESMRL.TOS"
-#endif
+#define PROG_NAME "CUBEMESH.TOS"
 
 int main(void)
 {
