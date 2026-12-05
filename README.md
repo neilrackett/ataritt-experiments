@@ -13,8 +13,9 @@ Experiments with what the Atari TT030 has that an ST doesn't: its 68030 and
 The demos from [atarist-sfp004](https://github.com/neilrackett/atarist-sfp004)
 rebuilt for the TT, where the 68882 sits on the 68030's coprocessor bus: a
 raymarched torus knot, a faceted knot, a spinning cube, an F-22 and an
-endless Mandelbrot zoom, in TT medium and TT low. The polygon demos also
-come in versions that use the TT shifter's smear mode instead of filling.
+endless Mandelbrot zoom, in TT medium and TT low, and a new geodesic sphere.
+The polygon demos also come in versions that use the TT shifter's smear
+mode instead of filling.
 
 See [fpu-demos](fpu-demos/README.md).
 

@@ -2,20 +2,22 @@
 
 <table>
 <tr>
-<td colspan="4" align="center">
+<td colspan="5" align="center">
 <img src="docs/mandel.png" width="640" />
 </td>
 </tr>
 <tr>
-<td><img src="docs/torus.png" width="140" /></td>
-<td><img src="docs/cubemesh.png" width="140" /></td>
-<td><img src="docs/knotmesh.png" width="140" /></td>
-<td><img src="docs/jetmesh.png" width="140" /></td>
+<td><img src="docs/torus.png" width="120" /></td>
+<td><img src="docs/cubemesh.png" width="120" /></td>
+<td><img src="docs/knotmesh.png" width="120" /></td>
+<td><img src="docs/jetmesh.png" width="120" /></td>
+<td><img src="docs/icosmesh.png" width="120" /></td>
 </tr>
 </table>
 
 The demos from [atarist-sfp004](https://github.com/neilrackett/atarist-sfp004),
-rebuilt for the Atari TT030 by [Neil Rackett](https://x.com/neilrackett).
+rebuilt for the Atari TT030 by [Neil Rackett](https://x.com/neilrackett), and
+a geodesic sphere new to the TT.
 
 ## Introduction
 
@@ -39,11 +41,13 @@ They also make use of the rest of the TT:
 | Cube       | `filled/CUBEMESH.TOS`       | TT med | 60 fps            | ~50 fps           |
 | Mesh       | `filled/KNOTMESH.TOS`       | TT med | ~15 fps           | ~6 fps            |
 | Jet        | `filled/JETMESH.TOS`        | TT med | ~20 fps           | ~10 fps           |
+| Sphere     | `filled/ICOSMESH.TOS`       | TT med | ~15 fps³          | –                 |
 | Mandelbrot | `MANDEL.TOS`                | TT low | 5–8 s a frame     | 10–50 s a frame   |
 
 ¹ TT with TOS 3.06.
 ² From atarist-sfp004: 320×200 in ST low, on a 16 MHz Mega STE with a 68882
 (the Mandelbrot in Hatari).
+³ In Hatari, and 30 fps in `smearmed`: not yet timed on a real TT.
 
 ## Demos
 
@@ -62,25 +66,30 @@ renders 80×60 blocks, `TORUSHI.TOS` 160×120.
 - TT low's pixels are twice as wide as they are tall, so the blocks are 4×8
   (2×4 in `TORUSHI.TOS`) to come out square
 
-### Mesh, cube and jet
+### Mesh, cube, jet and sphere
 
 The same knot as a 26×6-segment faceted mesh, the traditional spinning cube
-(so little geometry that it makes a good benchmark), and the 200-triangle
-F-22 from xms0g's [3DOS](https://github.com/xms0g/3Dos), with four materials
-each shaded on its own ramp.
+(so little geometry that it makes a good benchmark), the 200-triangle F-22
+from xms0g's [3DOS](https://github.com/xms0g/3Dos), with four materials each
+shaded on its own ramp, and a geodesic sphere: an icosahedron with each face
+split into four, twice over, for 320 faces. `ICO_LEVEL` in `icosmesh.c` sets
+how many times, from 0 for the icosahedron itself to 3.
 
 - The 68882 rotates and projects the vertices; the 68030 does the backface
   culling, depth-bucket sorting, fixed-point lighting and span filling
 - Spans are filled a long (two bitplanes) at a time, by the renderer the
-  three demos share in `poly.h`
-- All three also come in builds for the TT shifter's smear mode, where a
+  four demos share in `poly.h`
+- All four also come in builds for the TT shifter's smear mode, where a
   pixel of colour 0 takes the colour of the last one to its left that
   isn't, with the same names in `smearmed` (TT medium) and `smearlow` (TT
   low), beside the filled ones in `filled`. Faces are drawn front to back,
   with a pixel only where each visible span starts, and only those pixels
-  are cleared (`smear.h`). The cube's big faces make
-  it twice as fast; the knot's and jet's small ones save less than keeping
-  track of what's hidden costs, so in Hatari they're a little slower
+  are cleared (`smear.h`). The cube's big faces make it twice as fast; the
+  knot's and jet's small ones save less than keeping track of what's
+  hidden costs, so in Hatari they're a little slower
+- The sphere's faces never overlap, so its smear builds have nothing to
+  keep track of: each pixel belongs to just one face, and a face sets one
+  pixel a line. That makes them twice as fast as filling, too
 
 ### Mandelbrot
 

@@ -24,7 +24,9 @@
  *
  * Include after poly.h, with POLY_NO_FILL defined. Then per frame, on
  * screen buf (0 or 1): smear_begin(), smear_poly() for each polygon, nearest
- * first, and smear_end().
+ * first, and smear_end(). A convex solid, whose faces never overlap, can
+ * use smear_tri() for its triangles instead, in any order: each pixel goes
+ * to just one, so there are no runs to search.
  */
 
 #ifndef SMEAR_H
@@ -254,7 +256,8 @@ static void __attribute__((noinline)) smear_rows(void)
 
 /* A convex polygon of n screen vertices in colour c, behind those already
  * drawn this frame */
-static void smear_poly(unsigned char *scr, const short *xs, const short *ys, int n, int c)
+static void __attribute__((unused))
+smear_poly(unsigned char *scr, const short *xs, const short *ys, int n, int c)
 {
     int ymin = SCREEN_H, ymax = -1;
     int k, y;
@@ -281,8 +284,148 @@ static void smear_poly(unsigned char *scr, const short *xs, const short *ys, int
     if (ymax > sm_yhi) sm_yhi = ymax;
 }
 
-/* After the last polygon: a STOP pixel just past each run, and the runs
- * are done with */
+/* How far right smear_tri()'s triangles reach on each line: the first
+ * pixel past them, or 0 */
+static short sm_tri_end[SCREEN_H];
+
+/* Lines y0 to y1 - 1 of a triangle for smear_tri(), from line, between
+ * edges at xl and xr (16.16) that step dl and dr a line: on each, the
+ * triangle's first pixel, x0 = xl rounded up, if it reaches x1 = xr
+ * rounded up, and the line's end made to reach x1. In assembly, as
+ * smear_rows() is: GCC's loop is half as long again. */
+static long sm_xl, sm_dl, sm_xr, sm_dr;
+static short *sm_te;
+
+static void __attribute__((noinline)) sm_tri_rows(void)
+{
+    __asm__ __volatile__(
+        /* d0 lines to go, d1 xr and d2 xl, less a pixel (for the rounding
+         * up), d3 x0, d4 x1, d5 a pixel's mask in both words, a0 the
+         * line's end, a1 dl, a2 dr, a4 the line, a5 where the next pixel
+         * is noted */
+        "move.l  %c[mk],%%a5\n\t"
+        "move.l  %c[te],%%a0\n\t"
+        "move.l  %c[line],%%a4\n\t"
+        "move.l  %c[n],%%d0\n\t"
+        "move.l  %c[xl],%%d2\n\t"
+        "add.l   #0xFFFF,%%d2\n\t"
+        "move.l  %c[xr],%%d1\n\t"
+        "add.l   #0xFFFF,%%d1\n\t"
+        "move.l  %c[dl],%%a1\n\t"
+        "move.l  %c[dr],%%a2\n\t"
+        "move.l  #0x80008000,%%d5\n"
+    "1:\n\t"
+        "move.l  %%d2,%%d3\n\t"
+        "swap    %%d3\n\t"
+        "move.l  %%d1,%%d4\n\t"
+        "swap    %%d4\n\t"
+        "cmp.w   %%d3,%%d4\n\t"
+        "jle     3f\n\t"
+        "moveq   #15,%%d6\n\t"
+        "and.w   %%d3,%%d6\n\t"
+        "move.l  %%d5,%%d7\n\t"
+        "lsr.l   %%d6,%%d7\n\t"
+        "move.w  %%d3,%%d6\n\t"
+        SM_GROUP
+        "lea     (%%a4,%%d6.w),%%a3\n\t"
+        "move.l  %%a3,(%%a5)+\n\t"
+        SM_PLANES
+        "cmp.w   (%%a0),%%d4\n\t"
+        "jle     3f\n\t"
+        "move.w  %%d4,(%%a0)\n"
+    "3:\n\t"
+        "add.l   %%a1,%%d2\n\t"
+        "add.l   %%a2,%%d1\n\t"
+        "lea     " SM_STR(SCANLINE_BYTES) "(%%a4),%%a4\n\t"
+        "addq.l  #2,%%a0\n\t"
+        "dbf     %%d0,1b\n\t"
+        "move.l  %%a5,%c[mk]"
+        :
+        : [mk] "i"(&sm_mk), [te] "i"(&sm_te), [line] "i"(&sm_line),
+          [n] "i"(&sm_n), [xl] "i"(&sm_xl), [dl] "i"(&sm_dl),
+          [xr] "i"(&sm_xr), [dr] "i"(&sm_dr), [pat] "i"(sm_pat)
+        : "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7",
+          "a0", "a1", "a2", "a3", "a4", "a5", "cc", "memory");
+}
+
+static void sm_tri_part(unsigned long *line, int y0, int y1,
+                        long xl, long dl, long xr, long dr)
+{
+    sm_line = line;
+    sm_te = sm_tri_end + y0;
+    sm_n = y1 - y0 - 1;
+    sm_xl = xl; sm_dl = dl;
+    sm_xr = xr; sm_dr = dr;
+    sm_tri_rows();
+}
+
+/* A triangle in colour c, for a convex solid's faces that face the viewer,
+ * in place of smear_poly(). They never overlap, so each pixel can go to
+ * just one of them with no runs to search: lines from the top vertex's
+ * down to the bottom one's, not including it, and on each, from the left
+ * edge's x rounded up to the right edge's, not including that. Each edge
+ * is stepped down from its top vertex, so the triangles either side of it
+ * round it alike, and only the first pixel of each line is set. The order
+ * they come in makes no difference. They must be on the screen. */
+static void __attribute__((unused))
+smear_tri(unsigned char *scr, const short *xs, const short *ys, int c)
+{
+    int t = 0, m = 1, b = 2, k;
+    long cross, dlong, xt;
+    unsigned long *line;
+
+    if (ys[m] < ys[t]) { k = t; t = m; m = k; }       /* top, middle, bottom */
+    if (ys[b] < ys[m]) { k = m; m = b; b = k; }
+    if (ys[m] < ys[t]) { k = t; t = m; m = k; }
+    if (ys[t] == ys[b] || ys[t] < 0 || ys[b] > SCREEN_H
+        || sm_mk + (ys[b] - ys[t]) > sm_mk_lim)
+        return;
+    /* < 0: the middle vertex is left of the long edge, top to bottom */
+    cross = (long)(xs[m] - xs[t]) * (ys[b] - ys[t])
+          - (long)(ys[m] - ys[t]) * (xs[b] - xs[t]);
+    if (cross == 0)
+        return;
+    poly_pat(sm_pat, c);
+    xt = (long)xs[t] << 16;
+    dlong = ((long)(xs[b] - xs[t]) << 16) / (ys[b] - ys[t]);
+    line = (unsigned long *)(scr + ys[t] * SCANLINE_BYTES);
+    if (ys[m] > ys[t]) {
+        long d = ((long)(xs[m] - xs[t]) << 16) / (ys[m] - ys[t]);
+        if (cross < 0)
+            sm_tri_part(line, ys[t], ys[m], xt, d, xt, dlong);
+        else
+            sm_tri_part(line, ys[t], ys[m], xt, dlong, xt, d);
+    }
+    if (ys[b] > ys[m]) {
+        long d = ((long)(xs[b] - xs[m]) << 16) / (ys[b] - ys[m]);
+        long xm = (long)xs[m] << 16, xlong = xt + dlong * (ys[m] - ys[t]);
+        line += (ys[m] - ys[t]) * (SCANLINE_BYTES / 4);
+        if (cross < 0)
+            sm_tri_part(line, ys[m], ys[b], xm, d, xlong, dlong);
+        else
+            sm_tri_part(line, ys[m], ys[b], xlong, dlong, xm, d);
+    }
+    if (ys[t] < sm_ylo) sm_ylo = ys[t];
+    if (ys[b] - 1 > sm_yhi) sm_yhi = ys[b] - 1;
+}
+
+/* A STOP pixel at x of line, noted at mk */
+static inline unsigned long **sm_stop_at(unsigned long *line, int x,
+                                         unsigned long **mk)
+{
+    if (x < SCREEN_W) {
+        unsigned long m = 0x80008000UL >> (x & 15);
+        unsigned long *g = line + (x >> 4) * POLY_LONGS;
+        int k;
+        for (k = 0; k < POLY_LONGS; k++)
+            g[k] |= sm_stop[k] & m;
+        *mk++ = g;
+    }
+    return mk;
+}
+
+/* After the last polygon: a STOP pixel just past each run, or where
+ * smear_tri()'s triangles end, and the runs are done with */
 static void smear_end(unsigned char *scr, int buf)
 {
     unsigned long *line = (unsigned long *)(scr + sm_ylo * SCANLINE_BYTES);
@@ -291,19 +434,14 @@ static void smear_end(unsigned char *scr, int buf)
 
     for (y = sm_ylo; y <= sm_yhi; y++, line += SCANLINE_BYTES / 4) {
         SmearRun *r = sm_runs[y] + 1, *end = r + sm_runs[y][0].s;
-        if (mk < sm_mk_lim)
-            for (; r < end; r++) {
-                int x = r->e + 1;
-                if (x < SCREEN_W) {
-                    unsigned long m = 0x80008000UL >> (x & 15);
-                    unsigned long *g = line + (x >> 4) * POLY_LONGS;
-                    int k;
-                    for (k = 0; k < POLY_LONGS; k++)
-                        g[k] |= sm_stop[k] & m;
-                    *mk++ = g;
-                }
-            }
+        if (mk < sm_mk_lim) {
+            for (; r < end; r++)
+                mk = sm_stop_at(line, r->e + 1, mk);
+            if (sm_tri_end[y])
+                mk = sm_stop_at(line, sm_tri_end[y], mk);
+        }
         sm_runs[y][0].s = 0;
+        sm_tri_end[y] = 0;
     }
     sm_ylo = SCREEN_H;
     sm_yhi = -1;

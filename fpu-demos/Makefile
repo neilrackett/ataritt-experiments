@@ -10,16 +10,17 @@
 #   make mesh       KNOTMESH.TOS       polygon mesh
 #   make cube       CUBEMESH.TOS       classic spinning cube (benchmark)
 #   make jet        JETMESH.TOS        F-22 model from 3DOS
+#   make ico        ICOSMESH.TOS       geodesic sphere from an icosahedron
 #   make clean      remove dist/
 #
-# The three polygon demos are each built three ways, a folder for each:
+# The four polygon demos are each built three ways, a folder for each:
 #
 #   make filled     dist/filled/       filled, in TT med (640x480)
 #   make smearmed   dist/smearmed/     the TT shifter's smear mode, TT med
 #   make smearlow   dist/smearlow/     smear mode in TT low (320x480)
 #   make smear      both smear folders
 #
-# mesh, cube and jet build just that demo, in all three. Build with
+# mesh, cube, jet and ico build just that demo, in all three. Build with
 # `make TTLOW=1` to fill in TT low res instead (320x480, 256 colours, finer
 # shading for coarser edges). `make clean` first: the binaries don't
 # remember which they were.
@@ -62,10 +63,10 @@ endef
 FILLED := -O3 -DTTLOW=$(TTLOW)
 SMRMED := -O3 -DSMEAR=1 -DTTLOW=0
 SMRLOW := -O3 -DSMEAR=1 -DTTLOW=1
-MESHES := KNOTMESH CUBEMESH JETMESH
+MESHES := KNOTMESH CUBEMESH JETMESH ICOSMESH
 FOLDERS := filled smearmed smearlow
 
-.PHONY: all lores hires mesh cube jet mandel $(FOLDERS) smear clean
+.PHONY: all lores hires mesh cube jet ico mandel $(FOLDERS) smear clean
 
 all: lores hires mandel $(FOLDERS)
 
@@ -80,6 +81,8 @@ mesh: $(FOLDERS:%=$(DIST)/%/KNOTMESH.TOS)
 cube: $(FOLDERS:%=$(DIST)/%/CUBEMESH.TOS)
 
 jet: $(FOLDERS:%=$(DIST)/%/JETMESH.TOS)
+
+ico: $(FOLDERS:%=$(DIST)/%/ICOSMESH.TOS)
 
 filled: $(MESHES:%=$(DIST)/filled/%.TOS)
 
@@ -135,6 +138,17 @@ $(DIST)/smearmed/JETMESH.TOS: $(SRC)/jetmesh.c $(SRC)/f22.h $(SMEAR) \
 
 $(DIST)/smearlow/JETMESH.TOS: $(SRC)/jetmesh.c $(SRC)/f22.h $(SMEAR) \
                               | $(DIST)/smearlow
+	$(call build,$(SMRLOW))
+
+## A geodesic sphere: an icosahedron with each face split into four, twice
+## over, and convex like the cube, so it needs no depth sort either.
+$(DIST)/filled/ICOSMESH.TOS: $(SRC)/icosmesh.c $(POLY) | $(DIST)/filled
+	$(call build,$(FILLED))
+
+$(DIST)/smearmed/ICOSMESH.TOS: $(SRC)/icosmesh.c $(SMEAR) | $(DIST)/smearmed
+	$(call build,$(SMRMED))
+
+$(DIST)/smearlow/ICOSMESH.TOS: $(SRC)/icosmesh.c $(SMEAR) | $(DIST)/smearlow
 	$(call build,$(SMRLOW))
 
 ## Endless Mandelbrot zoom in TT low res: the 68882 iterates in its 80-bit
