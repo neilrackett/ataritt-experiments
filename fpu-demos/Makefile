@@ -11,6 +11,7 @@
 #   make cube       CUBEMESH.TOS       classic spinning cube (benchmark)
 #   make jet        JETMESH.TOS        F-22 model from 3DOS
 #   make ico        ICOSMESH.TOS       geodesic sphere from an icosahedron
+#   make grey       dist/GREYSPHR.TOS  5,120-face sphere in 256 greys
 #   make clean      remove dist/
 #
 # The four polygon demos are each built three ways, a folder for each:
@@ -66,9 +67,9 @@ SMRLOW := -O3 -DSMEAR=1 -DTTLOW=1
 MESHES := KNOTMESH CUBEMESH JETMESH ICOSMESH
 FOLDERS := filled smearmed smearlow
 
-.PHONY: all lores hires mesh cube jet ico mandel $(FOLDERS) smear clean
+.PHONY: all lores hires mesh cube jet ico grey mandel $(FOLDERS) smear clean
 
-all: lores hires mandel $(FOLDERS)
+all: lores hires mandel grey $(FOLDERS)
 
 lores: $(DIST)/TORUS.TOS
 
@@ -83,6 +84,8 @@ cube: $(FOLDERS:%=$(DIST)/%/CUBEMESH.TOS)
 jet: $(FOLDERS:%=$(DIST)/%/JETMESH.TOS)
 
 ico: $(FOLDERS:%=$(DIST)/%/ICOSMESH.TOS)
+
+grey: $(DIST)/GREYSPHR.TOS
 
 filled: $(MESHES:%=$(DIST)/filled/%.TOS)
 
@@ -150,6 +153,11 @@ $(DIST)/smearmed/ICOSMESH.TOS: $(SRC)/icosmesh.c $(SMEAR) | $(DIST)/smearmed
 
 $(DIST)/smearlow/ICOSMESH.TOS: $(SRC)/icosmesh.c $(SMEAR) | $(DIST)/smearlow
 	$(call build,$(SMRLOW))
+
+## The same sphere split twice more, 5,120 faces, in the TT shifter's grey
+## mode: TT low's 256 colours as 256 greys. Smear mode, drawn in TT-RAM.
+$(DIST)/GREYSPHR.TOS: $(SRC)/icosmesh.c $(SMEAR) | $(DIST)
+	$(call build,-O3 -DGREY=1)
 
 ## Endless Mandelbrot zoom in TT low res: the 68882 iterates in its 80-bit
 ## registers and branches on its own compare; a VBL shines 208 colours.

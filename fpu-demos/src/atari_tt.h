@@ -43,6 +43,8 @@ void tt_set_cacr(unsigned long cacr);
 #define TT_MODE_TTLOW 0x0700  /* 320x480, 256 colours: 8 interleaved planes */
 #define TT_SMEAR      0x8000  /* with either: a pixel of colour 0 shows the
                                  last one to its left on the line that isn't */
+#define TT_GREY       0x1000  /* "hyper mono": each palette entry's low byte
+                                 is a grey level, so TT low has 256 greys  */
 
 /* Both TT modes take 320 bytes a line and 153,600 a screen */
 #define TT_LINE_BYTES   320

@@ -25,6 +25,13 @@
  * ends, and clears only those. The faces never overlap, so it has none of
  * the work of hiding one behind another that the knot and the jet have.
  *
+ * Built with GREY=1 (dist/GREYSPHR.TOS), it's split four times over, for
+ * 5,120 faces and 2,562 vertices, and shaded in TT low's 256 colours as
+ * 256 greys: the TT shifter's grey mode makes each palette entry an 8-bit
+ * grey level, in place of 4 bits each of red, green and blue. Every face
+ * then has a shade of its own, with a highlight on top of the diffuse
+ * light. It's smear mode, drawn in a shadow of the screen (see shadow[]).
+ *
  * White numbers top left: total frame ms, FPU transform ms, paint ms
  * (200 Hz system tick).
  */
@@ -35,12 +42,21 @@
 #include "atari_tt.h"
 #include "sintab.h"
 
+#ifndef GREY
+#define GREY 0            /* 256 greys: smear mode in TT low, drawn in a
+                             shadow of the screen in TT-RAM               */
+#endif
+
 /* ---------- geometry ---------- */
 #ifndef ICO_LEVEL
-#define ICO_LEVEL 2       /* times each face is split in four: 0 to 3       */
+#  if GREY
+#    define ICO_LEVEL 4   /* times each face is split in four: 0 to 4       */
+#  else
+#    define ICO_LEVEL 2
+#  endif
 #endif
-#if ICO_LEVEL < 0 || ICO_LEVEL > 3
-#  error ICO_LEVEL must be 0 to 3
+#if ICO_LEVEL < 0 || ICO_LEVEL > 4
+#  error ICO_LEVEL must be 0 to 4
 #endif
 #define NF (20 << (2 * ICO_LEVEL))
 #define NV (NF / 2 + 2)   /* Euler: V - E + F = 2, with E = 3F/2            */
@@ -53,7 +69,7 @@
 
 /* ---------- screen: TT medium res, or TT low with -DTTLOW=1 ---------- */
 #ifndef TTLOW
-#define TTLOW 0
+#define TTLOW GREY
 #endif
 #if !TTLOW
 #  define SCREEN_W   640
@@ -78,7 +94,10 @@
 #  define DIGITS_W   32
 #endif
 #ifndef SMEAR
-#define SMEAR 0
+#define SMEAR GREY
+#endif
+#if GREY && !(TTLOW && SMEAR)
+#  error GREY is a smear mode build in TT low, whose 256 colours are the greys
 #endif
 #define SCREEN_H       480
 #define CENTRE_X       (SCREEN_W / 2)
@@ -87,9 +106,12 @@
 
 #if SMEAR
 #  define POLY_NO_FILL
-#  if ICO_LEVEL > 2
-#    define SMEAR_MARKS 24000  /* a pixel for each line of each face, and
-                                  level 3 has twice smear.h's room's worth */
+#  if ICO_LEVEL > 3
+#    define SMEAR_MARKS 48000  /* a pixel for each line of each face: some
+                                  17,000 at level 4, and room to spare     */
+#  elif ICO_LEVEL > 2
+#    define SMEAR_MARKS 24000  /* and level 3 has twice smear.h's room's
+                                  worth                                    */
 #  endif
 #  include "poly.h"
 #  include "smear.h"
@@ -107,6 +129,21 @@ static const unsigned char ramp_keys[14][3] = {
 };
 static unsigned short palette[256];
 
+#if GREY
+/* Colour n is grey level n, 0 black to 255 white, but for 1: smear mode's
+ * STOP, a black that isn't colour 0. So the faces have 254 greys, 2 to 255,
+ * and the ms digits are as white as the brightest. */
+#define STOP 1
+
+static void build_palette(void)
+{
+    int i;
+
+    for (i = 2; i < 256; i++)
+        palette[i] = (unsigned short)i;
+    palette[0] = palette[STOP] = 0;
+}
+#else
 /* Smear mode's STOP: a black that isn't colour 0, free in both palettes */
 #define STOP (TTLOW ? 254 : 1)
 
@@ -123,41 +160,59 @@ static void build_palette(void)
 #endif
     palette[STOP] = 0x000;
 }
+#endif /* GREY */
 
 /* ---------- vec3 ---------- */
 typedef struct { float x, y, z; } Vec3;
 
 /* ---------- mesh ---------- */
 static Vec3 overts[NV];
-static short fnorm_fix[NF][3];        /* 8.8 object-space face normals */
+/* Unit vectors in fixed point: 8.8, or 1.14 for GREY, where 256 steps of
+ * n.l and n.h would show as bands in the greys and the highlight */
+#define ONE (GREY ? 16384.0f : 256.0f)
+
+static short fnorm_fix[NF][3];        /* object-space face normals, ONE long */
 static unsigned short fvert[NF][3];   /* triangle vertex indices, outward winding */
 static int nverts, nfaces;
 
 static short vsx[NV], vsy[NV];        /* per-frame screen coordinates */
 
-/* The vertex at the direction of (x, y, z) on the sphere: an existing one
- * if a face beside this one has made it already */
+/* A new vertex in the direction of (x, y, z), on the sphere */
 static int sphere_vertex(float x, float y, float z)
 {
     float s = SPHERE_R / __builtin_sqrtf(x * x + y * y + z * z);
-    int i;
 
-    x *= s; y *= s; z *= s;
-    for (i = 0; i < nverts; i++) {
-        float dx = overts[i].x - x, dy = overts[i].y - y, dz = overts[i].z - z;
-        if (dx * dx + dy * dy + dz * dz < 1e-6f)
-            return i;
-    }
-    overts[nverts].x = x;
-    overts[nverts].y = y;
-    overts[nverts].z = z;
+    overts[nverts].x = x * s;
+    overts[nverts].y = y * s;
+    overts[nverts].z = z * s;
     return nverts++;
 }
 
+/* The edges split so far, by their two ends, and the vertex made in the
+ * middle of each: the face on the other side of an edge finds it here.
+ * Every vertex past the first 12 is one, so they never fill half of it. */
+#define EDGE_HASH 8192    /* a power of 2, at least twice NV               */
+static unsigned long edge_key[EDGE_HASH];   /* (a + 1) << 16 | b, a < b;
+                                               0 for none                 */
+static unsigned short edge_mid[EDGE_HASH];
+
 static int midpoint(int a, int b)
 {
-    return sphere_vertex(overts[a].x + overts[b].x, overts[a].y + overts[b].y,
-                         overts[a].z + overts[b].z);
+    unsigned long key;
+    unsigned h;
+
+    if (a > b) { int t = a; a = b; b = t; }
+    key = (unsigned long)(a + 1) << 16 | (unsigned)b;
+    h = (unsigned)(key * 2654435761UL >> 16) & (EDGE_HASH - 1);
+    while (edge_key[h]) {
+        if (edge_key[h] == key)
+            return edge_mid[h];
+        h = (h + 1) & (EDGE_HASH - 1);
+    }
+    edge_key[h] = key;
+    return edge_mid[h] = (unsigned short)sphere_vertex(
+        overts[a].x + overts[b].x, overts[a].y + overts[b].y,
+        overts[a].z + overts[b].z);
 }
 
 static void build_mesh(void)
@@ -222,7 +277,7 @@ static void build_mesh(void)
             fvert[f][2] = t;
             n.x = -n.x; n.y = -n.y; n.z = -n.z;
         }
-        inv = 256.0f / __builtin_sqrtf(n.x * n.x + n.y * n.y + n.z * n.z);
+        inv = ONE / __builtin_sqrtf(n.x * n.x + n.y * n.y + n.z * n.z);
         fnorm_fix[f][0] = (short)(int)(n.x * inv);
         fnorm_fix[f][1] = (short)(int)(n.y * inv);
         fnorm_fix[f][2] = (short)(int)(n.z * inv);
@@ -271,19 +326,84 @@ static void xform_vertices(short box[4])
 
 /* ---------- per-face lighting, integer (as knotmesh.c) ---------- */
 static const Vec3 LIGHT = { 0.577f, 0.577f, 0.577f };
-static short lobj_fix[3];        /* 8.8 light in object space */
+static short lobj_fix[3];        /* the light in object space, ONE long */
 
 static void build_light(void)
 {
-    /* L_obj = R^T * L (rows of R dotted as columns), then to 8.8 */
-    lobj_fix[0] = (short)(int)(256.0f * (mrot[0] * LIGHT.x + mrot[3] * LIGHT.y
+    /* L_obj = R^T * L (rows of R dotted as columns), then to fixed point */
+    lobj_fix[0] = (short)(int)(ONE * (mrot[0] * LIGHT.x + mrot[3] * LIGHT.y
                                          + mrot[6] * LIGHT.z));
-    lobj_fix[1] = (short)(int)(256.0f * (mrot[1] * LIGHT.x + mrot[4] * LIGHT.y
+    lobj_fix[1] = (short)(int)(ONE * (mrot[1] * LIGHT.x + mrot[4] * LIGHT.y
                                          + mrot[7] * LIGHT.z));
-    lobj_fix[2] = (short)(int)(256.0f * (mrot[2] * LIGHT.x + mrot[5] * LIGHT.y
+    lobj_fix[2] = (short)(int)(ONE * (mrot[2] * LIGHT.x + mrot[5] * LIGHT.y
                                          + mrot[8] * LIGHT.z));
 }
 
+#if GREY
+/* Light in linear terms, 0 to LIN_MAX: a little ambient, the light's
+ * diffuse n.l, and a Blinn-Phong highlight on the half-way vector between
+ * it and the viewer, (n.h)^SHINE. The palette's grey levels are even
+ * steps of voltage, so a face's grey is the square root of its light (a
+ * gamma of 2), which spends the 254 greys evenly on what the eye sees. */
+#define LIN_MAX   4095
+#define AMBIENT   0.02f
+#define DIFFUSE   0.55f
+#define SPECULAR  0.45f
+#define SHINE     40
+
+#define SPEC_N    1024                      /* steps of n.h from 0 to 1     */
+
+static short hobj_fix[3];                   /* half vector, object space    */
+static unsigned short spec_lin[SPEC_N + 1]; /* n.h in SPEC_Nths -> light    */
+static unsigned char grey_of[LIN_MAX + 1];  /* light -> colour 2..255       */
+
+static void build_grey(void)
+{
+    int i, k;
+
+    for (i = 0; i <= SPEC_N; i++) {
+        float t = i / (float)SPEC_N, p = 1.0f;
+        for (k = 0; k < SHINE; k++)
+            p *= t;
+        spec_lin[i] = (unsigned short)(int)(SPECULAR * LIN_MAX * p + 0.5f);
+    }
+    for (i = 0; i <= LIN_MAX; i++) {
+        int g = (int)(255.0f * __builtin_sqrtf(i / (float)LIN_MAX) + 0.5f);
+        grey_of[i] = (unsigned char)(g < 2 ? 2 : g);
+    }
+}
+
+/* The half-way vector, as build_light() does the light: the viewer is
+ * along +z, so it's L + (0, 0, 1), normalised */
+static void build_half(void)
+{
+    const float n = 1.0f / __builtin_sqrtf(LIGHT.x * LIGHT.x + LIGHT.y * LIGHT.y
+                                           + (LIGHT.z + 1.0f) * (LIGHT.z + 1.0f));
+    const float hx = LIGHT.x * n, hy = LIGHT.y * n, hz = (LIGHT.z + 1.0f) * n;
+
+    hobj_fix[0] = (short)(int)(ONE * (mrot[0] * hx + mrot[3] * hy + mrot[6] * hz));
+    hobj_fix[1] = (short)(int)(ONE * (mrot[1] * hx + mrot[4] * hy + mrot[7] * hz));
+    hobj_fix[2] = (short)(int)(ONE * (mrot[2] * hx + mrot[5] * hy + mrot[8] * hz));
+}
+
+static int face_colour(int f)
+{
+    const short *n = fnorm_fix[f];
+    long d = (long)n[0] * lobj_fix[0] + (long)n[1] * lobj_fix[1]
+           + (long)n[2] * lobj_fix[2];               /* 2.28 */
+    long h = (long)n[0] * hobj_fix[0] + (long)n[1] * hobj_fix[1]
+           + (long)n[2] * hobj_fix[2];
+    long lin = (long)(AMBIENT * LIN_MAX);
+
+    if (d > 0) {
+        lin += ((d >> 12) * (long)(DIFFUSE * LIN_MAX)) >> 16;
+        if (h > 0)
+            lin += spec_lin[h >= 1L << 28 ? SPEC_N : h >> 18];
+    }
+    if (lin > LIN_MAX) lin = LIN_MAX;
+    return grey_of[lin];
+}
+#else
 static int face_colour(int f)
 {
     long d = (long)fnorm_fix[f][0] * lobj_fix[0]
@@ -296,16 +416,71 @@ static int face_colour(int f)
     if (idx > SHADE_LO + SHADE_N - 1) idx = SHADE_LO + SHADE_N - 1;
     return (int)idx;
 }
+#endif /* GREY */
 
 /* ---------- render one frame ---------- */
 static unsigned long xform_ms;
 static unsigned long paint_ms;
 
+#if GREY
+/* At level 4 smear mode sets some 17,000 pixels a frame, each in all eight
+ * planes: four long reads and writes, of ST-RAM if done in place, and four
+ * more writes to clear it two frames later. So they go in a shadow of the
+ * screen in the program's own memory, TT-RAM where there is some, which
+ * the 68030 doesn't share with the video. Then the lines the sphere covers
+ * are copied to the screen a long at a time, overwriting what was there
+ * two frames ago, and cleared in the shadow as they go: a long for each 16
+ * pixels, where clearing the pixels set would take four for each one. So
+ * the shadow is blank but for the frame being drawn, and smear_begin() has
+ * nothing to clear.
+ *
+ * TOS loads a program on any even address, so the shadow starts on a
+ * 16-byte boundary of the room for it, and no long spans two. */
+static unsigned long shadow_room[TT_SCREEN_BYTES / 4 + 4];
+static unsigned long *shadow;
+
+/* The shadow's groups from x0 to x1, lines y0 to y1, onto the screen */
+static void shadow_copy(unsigned char *scr, int x0, int y0, int x1, int y1)
+{
+    unsigned long *s, *d;
+    int n, y;
+
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > SCREEN_W - 1) x1 = SCREEN_W - 1;
+    if (y1 > SCREEN_H - 1) y1 = SCREEN_H - 1;
+    if (x1 < x0 || y1 < y0)
+        return;
+    n = ((x1 >> 4) - (x0 >> 4) + 1) * POLY_LONGS;
+    s = shadow + y0 * (SCANLINE_BYTES / 4) + (x0 >> 4) * POLY_LONGS;
+    d = (unsigned long *)(scr + y0 * SCANLINE_BYTES) + (x0 >> 4) * POLY_LONGS;
+    for (y = y0; y <= y1; y++, s += SCANLINE_BYTES / 4, d += SCANLINE_BYTES / 4) {
+        unsigned long *a = s, *b = d;
+        int k;
+        for (k = 0; k < n; k += 4, a += 4, b += 4) {
+            b[0] = a[0]; a[0] = 0; b[1] = a[1]; a[1] = 0;
+            b[2] = a[2]; a[2] = 0; b[3] = a[3]; a[3] = 0;
+        }
+    }
+}
+#endif
+
 /* No blitter on the TT, so the 68030 clears - only the box last drawn in */
 static void render_frame(unsigned char *scr, int buf, short box[4], int angle_y, int angle_x)
 {
+#if GREY
+    unsigned char *const draw_scr = scr;
+#endif
     unsigned long t0, t1;
     int f;
+#if GREY
+    /* the screen's box from two frames ago, to be overwritten */
+    const short old[4] = { box[0], box[1], box[2], box[3] };
+
+    scr = (unsigned char *)shadow;
+    buf = 0;
+    sm_mk_end[0] = sm_marks[0];     /* shadow_copy() cleared them */
+#endif
 
 #if SMEAR
     smear_begin(buf);
@@ -316,6 +491,9 @@ static void render_frame(unsigned char *scr, int buf, short box[4], int angle_y,
     t0 = TT_HZ200;
     build_matrix(angle_y, angle_x);
     build_light();
+#if GREY
+    build_half();
+#endif
     xform_vertices(box);
     xform_ms = (TT_HZ200 - t0) * 5UL;
 
@@ -341,11 +519,22 @@ static void render_frame(unsigned char *scr, int buf, short box[4], int angle_y,
 #if SMEAR
     smear_end(scr, buf);
 #endif
+#if GREY
+    /* the new box and the old, and a pixel right for the STOPs */
+    shadow_copy(draw_scr, box[0] < old[0] ? box[0] : old[0],
+                box[1] < old[1] ? box[1] : old[1],
+                (box[2] > old[2] ? box[2] : old[2]) + 1,
+                box[3] > old[3] ? box[3] : old[3]);
+#endif
     paint_ms = (TT_HZ200 - t1) * 5UL;
 }
 
 /* ---------- main ---------- */
-#define PROG_NAME "ICOSMESH.TOS"
+#if GREY
+#  define PROG_NAME "GREYSPHR.TOS"
+#else
+#  define PROG_NAME "ICOSMESH.TOS"
+#endif
 
 int main(void)
 {
@@ -370,10 +559,15 @@ int main(void)
     tt_set_cacr(TT_CACR_ON);
     build_mesh();
     build_palette();
+#if GREY
+    build_grey();
+    shadow = (unsigned long *)(((unsigned long)shadow_room + 15) & ~15UL);
+#endif
 #if SMEAR
     smear_init(STOP);
 #endif
-    tt_start_mode(VIDEO_MODE | (SMEAR ? TT_SMEAR : 0), screens[1], palette, 256);
+    tt_start_mode(VIDEO_MODE | (SMEAR ? TT_SMEAR : 0) | (GREY ? TT_GREY : 0),
+                  screens[1], palette, 256);
 
     while (1) {
         unsigned char *draw = screens[cur];

@@ -2,7 +2,7 @@
 
 <table>
 <tr>
-<td colspan="5" align="center">
+<td colspan="6" align="center">
 <img src="docs/mandel.png" width="640" />
 </td>
 </tr>
@@ -12,12 +12,13 @@
 <td><img src="docs/knotmesh.png" width="120" /></td>
 <td><img src="docs/jetmesh.png" width="120" /></td>
 <td><img src="docs/icosmesh.png" width="120" /></td>
+<td><img src="docs/greysphr.png" width="120" /></td>
 </tr>
 </table>
 
 The demos from [atarist-sfp004](https://github.com/neilrackett/atarist-sfp004),
 rebuilt for the Atari TT030 by [Neil Rackett](https://x.com/neilrackett), and
-a geodesic sphere new to the TT.
+a geodesic sphere new to the TT, also in 256 greys.
 
 ## Introduction
 
@@ -31,6 +32,7 @@ They also make use of the rest of the TT:
 
 - TT medium (640×480, 16 colours) for the polygon demos, and TT low
   (320×480, 256 colours) for the raymarcher and the Mandelbrot
+- The TT shifter's grey mode, TT low with 256 greys, for the grey sphere
 - Code in TT-RAM where there is some, with the screens in ST-RAM
 - 68030 caches on
 - No blitter, so the 68030 clears only what was drawn
@@ -42,12 +44,14 @@ They also make use of the rest of the TT:
 | Mesh       | `filled/KNOTMESH.TOS`       | TT med | ~15 fps           | ~6 fps            |
 | Jet        | `filled/JETMESH.TOS`        | TT med | ~20 fps           | ~10 fps           |
 | Sphere     | `filled/ICOSMESH.TOS`       | TT med | ~15 fps³          | –                 |
+| Grey       | `GREYSPHR.TOS`              | TT low | ~5 fps⁴           | –                 |
 | Mandelbrot | `MANDEL.TOS`                | TT low | 5–8 s a frame     | 10–50 s a frame   |
 
 ¹ TT with TOS 3.06.
 ² From atarist-sfp004: 320×200 in ST low, on a 16 MHz Mega STE with a 68882
 (the Mandelbrot in Hatari).
 ³ In Hatari, and 30 fps in `smearmed`: not yet timed on a real TT.
+⁴ In Hatari: not yet run on a real TT.
 
 ## Demos
 
@@ -73,7 +77,7 @@ The same knot as a 26×6-segment faceted mesh, the traditional spinning cube
 from xms0g's [3DOS](https://github.com/xms0g/3Dos), with four materials each
 shaded on its own ramp, and a geodesic sphere: an icosahedron with each face
 split into four, twice over, for 320 faces. `ICO_LEVEL` in `icosmesh.c` sets
-how many times, from 0 for the icosahedron itself to 3.
+how many times, from 0 for the icosahedron itself to 4.
 
 - The 68882 rotates and projects the vertices; the 68030 does the backface
   culling, depth-bucket sorting, fixed-point lighting and span filling
@@ -90,6 +94,25 @@ how many times, from 0 for the icosahedron itself to 3.
 - The sphere's faces never overlap, so its smear builds have nothing to
   keep track of: each pixel belongs to just one face, and a face sets one
   pixel a line. That makes them twice as fast as filling, too
+
+### Grey sphere
+
+The geodesic sphere split twice more, into 5,120 faces, in the TT shifter's
+grey mode: each palette entry's low byte is a grey level from 0 to 255, in
+place of 4 bits each of red, green and blue, so TT low's 256 colours are
+256 greys.
+
+- Every face has a shade of its own: a little ambient light, the diffuse
+  light and a highlight, worked out in fixed point from 1.14 normals
+- A face's grey is the square root of its light, which spreads the 254
+  greys it can use (one more black is smear mode's stop colour) evenly to
+  the eye
+- It's drawn in smear mode, like `smearlow/ICOSMESH.TOS`, but at this many
+  faces that's some 17,000 pixels a frame, in all eight planes. So they're
+  drawn in a copy of the screen in TT-RAM, and the lines the sphere covers
+  are copied to the screen and cleared in the copy as they go, a long at a
+  time
+- Set `ICO_LEVEL` to 3 in `icosmesh.c` for 1,280 faces at ~12 fps
 
 ### Mandelbrot
 

@@ -15,7 +15,8 @@ rebuilt for the TT, where the 68882 sits on the 68030's coprocessor bus: a
 raymarched torus knot, a faceted knot, a spinning cube, an F-22 and an
 endless Mandelbrot zoom, in TT medium and TT low, and a new geodesic sphere.
 The polygon demos also come in versions that use the TT shifter's smear
-mode instead of filling.
+mode instead of filling, and the sphere in one with 5,120 faces in the
+shifter's grey mode: 256 greys.
 
 See [fpu-demos](fpu-demos/README.md).
 
